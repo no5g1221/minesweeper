@@ -3,7 +3,7 @@
  * 同一オリジンの GET リクエストに対して Network-First 戦略でキャッシュ制御を行う。
  */
 
-const CACHE_NAME = 'minelogic-cache-v1';
+const CACHE_NAME = 'minelogic-cache-v2';
 
 const APP_SHELL_ASSETS = [
   '/',

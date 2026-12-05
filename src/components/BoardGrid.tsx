@@ -46,18 +46,18 @@ const NUMBER_COLOR_MAP: Record<number, string> = {
 };
 
 /**
- * 未開封マスのベーススタイルクラス
+ * 未開封マスのベーススタイルクラス（2 段階明るく立体的な浮き出し表現）
  */
 const UNREVEALED_CELL_CLASS =
-  'bg-slate-700 border-t border-l border-slate-500/60 border-b-2 border-r-2 border-slate-900 rounded-md';
+  'bg-slate-500 border-t-2 border-l-2 border-slate-300/70 border-b-2 border-r-2 border-slate-800 rounded-md';
 
 /**
- * 開封済マスのベーススタイルクラス
+ * 開封済マスのベーススタイルクラス（未開拓マスとの境界を明確にするため暗く沈ませる）
  */
-const REVEALED_CELL_CLASS = 'bg-slate-900 border border-slate-800/80 rounded-md';
+const REVEALED_CELL_CLASS = 'bg-slate-900 border border-slate-800/90 rounded-md';
 
 /**
- * 旗アイコン（視認性の高いインライン SVG）
+ * 旗アイコン（明るい未開拓マスの上でも埋もれない高コントラスト SVG）
  */
 function FlagIcon({ className }: { className?: string }) {
   return (
@@ -65,28 +65,28 @@ function FlagIcon({ className }: { className?: string }) {
       viewBox="0 0 24 24"
       fill="none"
       aria-hidden="true"
-      className={className}
+      className={`drop-shadow-[0_1px_2px_rgba(2,6,23,0.9)] ${className ?? ''}`}
     >
       {/* 旗竿 */}
       <path
         d="M6 3v18"
-        stroke="#e2e8f0"
-        strokeWidth="2.2"
+        stroke="#f8fafc"
+        strokeWidth="2.3"
         strokeLinecap="round"
       />
       {/* 台座 */}
       <path
         d="M4 21h5"
-        stroke="#e2e8f0"
-        strokeWidth="2.2"
+        stroke="#f8fafc"
+        strokeWidth="2.3"
         strokeLinecap="round"
       />
-      {/* 赤い旗本体 */}
+      {/* 高彩度レッドの旗本体 */}
       <path
         d="M7 4.2l11.2 4.3c.6.23.6 1.07 0 1.3L7 14V4.2z"
-        fill="#f43f5e"
-        stroke="#fb7185"
-        strokeWidth="1"
+        fill="#e11d48"
+        stroke="#ffe4e6"
+        strokeWidth="1.1"
         strokeLinejoin="round"
       />
     </svg>
@@ -264,7 +264,7 @@ export function BoardGrid({
       }
     : {
         gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-        width: `min(100%, ${cols * 52}px, calc((100dvh - 168px) * ${cols} / ${rows}))`,
+        width: `min(100%, ${cols * 52}px, calc((100dvh - 180px) * ${cols} / ${rows}))`,
       };
 
   return (
@@ -273,7 +273,7 @@ export function BoardGrid({
         role="grid"
         aria-label="マインスイーパー盤面"
         style={gridStyle}
-        className={`m-auto grid select-none touch-manipulation ${
+        className={`m-auto grid select-none touch-manipulation bg-slate-950/90 p-1.5 rounded-xl border border-slate-700/80 shadow-lg shadow-black/40 ${
           isLarge ? 'gap-1.5 w-max' : 'gap-1'
         }`}
       >
@@ -285,9 +285,33 @@ export function BoardGrid({
             const isWrongFlag = isLost && !cell.isRevealed && cell.isFlagged && !cell.isMine;
             const isRecentlyRevealed = Boolean(recentlyRevealedKeys?.has(key));
 
-            // マス状態に応じた背景・枠線クラスを決定
+            // マス状態およびヒント種別に応じた背景・枠線・強調クラスを排他的に決定
             let stateClass = UNREVEALED_CELL_CLASS;
-            if (cell.isRevealed) {
+            let hintRingClass = '';
+
+            if (isTarget) {
+              if (activeHint?.targetAction === 'mine') {
+                stateClass =
+                  'bg-amber-600/60 border-t-2 border-l-2 border-amber-200/80 border-b-2 border-r-2 border-amber-950 rounded-md active:scale-95 transition-transform duration-75';
+                hintRingClass =
+                  'ring-2 ring-amber-300 ring-inset shadow-[0_0_12px_rgba(251,191,36,0.6)] animate-pulse';
+              } else {
+                stateClass =
+                  'bg-emerald-600/55 border-t-2 border-l-2 border-emerald-300/70 border-b-2 border-r-2 border-emerald-950 rounded-md active:scale-95 transition-transform duration-75';
+                hintRingClass =
+                  'ring-2 ring-emerald-300 ring-inset shadow-[0_0_12px_rgba(52,211,153,0.55)] animate-pulse';
+              }
+            } else if (isEvidence) {
+              if (activeHint?.type === 'contradiction') {
+                stateClass = 'bg-rose-950/90 border border-rose-500 rounded-md';
+                hintRingClass =
+                  'ring-2 ring-rose-500 ring-inset shadow-[0_0_12px_rgba(244,63,94,0.6)] animate-pulse';
+              } else {
+                stateClass = 'bg-sky-950/75 border border-sky-400/70 rounded-md';
+                hintRingClass =
+                  'ring-2 ring-sky-400 ring-inset shadow-[0_0_12px_rgba(56,189,248,0.55)]';
+              }
+            } else if (cell.isRevealed) {
               if (cell.isMine && cell.isExploded) {
                 stateClass =
                   'bg-rose-600/85 border border-rose-400 rounded-md shadow-inner shadow-rose-950/60';
@@ -296,23 +320,9 @@ export function BoardGrid({
               }
             } else if (isWrongFlag) {
               stateClass =
-                'bg-rose-950/60 border border-rose-500/70 rounded-md';
+                'bg-rose-950/70 border border-rose-500/80 rounded-md';
             } else {
-              stateClass = `${UNREVEALED_CELL_CLASS} hover:bg-slate-600/80 active:scale-95 transition-transform duration-75`;
-            }
-
-            // ヒントの強調リング（種別ごとの視認性ルールを厳守）
-            let hintRingClass = '';
-            if (isTarget) {
-              hintRingClass =
-                activeHint?.targetAction === 'mine'
-                  ? 'ring-2 ring-amber-400 ring-inset animate-pulse bg-amber-500/20'
-                  : 'ring-2 ring-emerald-400 ring-inset animate-pulse bg-emerald-500/20';
-            } else if (isEvidence) {
-              hintRingClass =
-                activeHint?.type === 'contradiction'
-                  ? 'ring-2 ring-rose-500 ring-inset animate-pulse bg-rose-500/20'
-                  : 'ring-2 ring-sky-400 ring-inset shadow-[0_0_12px_rgba(56,189,248,0.45)]';
+              stateClass = `${UNREVEALED_CELL_CLASS} hover:bg-slate-400/90 active:bg-slate-500 active:scale-95 transition-transform duration-75`;
             }
 
             const numberColor =
