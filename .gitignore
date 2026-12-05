@@ -1,0 +1,31 @@
+# 依存関係・ログ
+node_modules/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ビルド成果物
+dist/
+dist-ssr/
+
+# 環境変数ファイル
+.env
+.env.*
+*.local
+
+# エディタ・OS 一時ファイル
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.swn
+*~
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
