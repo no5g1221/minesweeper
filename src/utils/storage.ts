@@ -265,6 +265,8 @@ function parseSavedSession(raw: unknown): SavedSession | null {
     minesPlaced: raw.minesPlaced,
     elapsedSec: raw.elapsedSec,
     hintsUsedThisGame: raw.hintsUsedThisGame,
+    usedUndoThisGame:
+      typeof raw.usedUndoThisGame === 'boolean' ? raw.usedUndoThisGame : false,
     updatedAt: raw.updatedAt,
   };
 }

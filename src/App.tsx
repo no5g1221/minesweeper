@@ -11,7 +11,7 @@ import {
   flagRemainingMines,
   placeMines,
   resetBoardForRetry,
-  revealAllMinesOnLoss,
+  revealAllMinesOnLoss as revealAllMinesOnBoard,
   revealCell,
   toggleFlag,
 } from './engine/board';
@@ -55,6 +55,7 @@ type InitialGameState = {
   minesPlaced: boolean;
   elapsedSec: number;
   hintsUsedThisGame: number;
+  usedUndoThisGame: boolean;
 };
 
 /**
@@ -64,6 +65,23 @@ type WinBadges = {
   isNewBest: boolean;
   isNewPureBest: boolean;
 };
+
+/**
+ * メモリ上の Undo スナップショット用に盤面をディープコピーする
+ */
+function cloneBoardSnapshot(source: CellState[][]): CellState[][] {
+  return source.map((rowCells) =>
+    rowCells.map((cell) => ({
+      row: cell.row,
+      col: cell.col,
+      isMine: cell.isMine,
+      isRevealed: cell.isRevealed,
+      isFlagged: cell.isFlagged,
+      adjacentMines: cell.adjacentMines,
+      ...(cell.isExploded !== undefined ? { isExploded: cell.isExploded } : {}),
+    })),
+  );
+}
 
 /**
  * 保存済みセッションが現在の難易度定義と整合し、プレイ中として復元可能かを判定して初期状態を返す
@@ -84,6 +102,7 @@ function resolveInitialGameState(savedSession: SavedSession | null): InitialGame
         minesPlaced: savedSession.minesPlaced,
         elapsedSec: savedSession.elapsedSec,
         hintsUsedThisGame: savedSession.hintsUsedThisGame,
+        usedUndoThisGame: Boolean(savedSession.usedUndoThisGame),
       };
     }
   }
@@ -95,6 +114,7 @@ function resolveInitialGameState(savedSession: SavedSession | null): InitialGame
     minesPlaced: false,
     elapsedSec: 0,
     hintsUsedThisGame: 0,
+    usedUndoThisGame: false,
   };
 }
 
@@ -105,12 +125,20 @@ function GameResultBanner({
   status,
   elapsedSec,
   winBadges,
+  canUndo,
+  revealAllMinesOnLoss,
+  onUndoAfterExplosion,
+  onRevealAnswer,
   onRetrySameBoard,
   onNewGame,
 }: {
   status: 'won' | 'lost';
   elapsedSec: number;
   winBadges: WinBadges;
+  canUndo: boolean;
+  revealAllMinesOnLoss: boolean;
+  onUndoAfterExplosion: () => void;
+  onRevealAnswer: () => void;
   onRetrySameBoard: () => void;
   onNewGame: () => void;
 }) {
@@ -121,14 +149,14 @@ function GameResultBanner({
       <div
         role="status"
         aria-live="polite"
-        className={`pointer-events-auto mx-auto w-full max-w-2xl rounded-xl border px-3 py-2 shadow-xl backdrop-blur-md flex flex-wrap items-center justify-between gap-2 ${
+        className={`pointer-events-auto mx-auto w-full max-w-2xl rounded-xl border px-3 py-2.5 shadow-xl backdrop-blur-md flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 ${
           isWon
             ? 'border-emerald-500/70 bg-slate-900/95 text-emerald-100 shadow-emerald-950/50'
             : 'border-rose-500/70 bg-slate-900/95 text-rose-100 shadow-rose-950/50'
         }`}
       >
         <div className="min-w-0 flex items-center gap-2">
-          <span aria-hidden="true" className="text-lg leading-none">
+          <span aria-hidden="true" className="text-lg leading-none shrink-0">
             {isWon ? '🎉' : '💥'}
           </span>
           <div className="min-w-0">
@@ -150,13 +178,47 @@ function GameResultBanner({
             <p className="text-xs text-slate-300">
               {isWon
                 ? 'すべての安全なマスを開封しました。'
-                : '盤面の地雷・誤旗を確認して再挑戦できます。'}
+                : revealAllMinesOnLoss
+                  ? '盤面の地雷・誤旗を確認して再挑戦できます。'
+                  : '一手戻るか、答えを確認して再挑戦できます。'}
             </p>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          {!isWon && (
+        {isWon ? (
+          <div className="flex shrink-0 items-center justify-end">
+            <button
+              type="button"
+              onClick={onNewGame}
+              className="min-h-[44px] w-full sm:w-auto touch-manipulation rounded-lg bg-emerald-500 hover:bg-emerald-400 px-4 text-xs font-bold text-slate-950 active:scale-95 transition-all cursor-pointer"
+            >
+              新しい盤面
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto sm:shrink-0">
+            {canUndo && (
+              <button
+                type="button"
+                onClick={onUndoAfterExplosion}
+                className={`min-h-[44px] touch-manipulation rounded-lg bg-amber-500 hover:bg-amber-400 px-3 text-xs font-bold text-slate-950 shadow-sm shadow-amber-950/50 active:scale-95 transition-all cursor-pointer ${
+                  revealAllMinesOnLoss ? 'col-span-2' : ''
+                }`}
+              >
+                ↩ 一手戻る
+              </button>
+            )}
+            {!revealAllMinesOnLoss && (
+              <button
+                type="button"
+                onClick={onRevealAnswer}
+                className={`min-h-[44px] touch-manipulation rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 px-3 text-xs font-semibold text-slate-200 active:scale-95 transition-all cursor-pointer ${
+                  !canUndo ? 'col-span-2' : ''
+                }`}
+              >
+                答えを見る
+              </button>
+            )}
             <button
               type="button"
               onClick={onRetrySameBoard}
@@ -164,19 +226,15 @@ function GameResultBanner({
             >
               同じ盤面でリトライ
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onNewGame}
-            className={`min-h-[44px] touch-manipulation rounded-lg px-3 text-xs font-bold active:scale-95 transition-all cursor-pointer ${
-              isWon
-                ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
-                : 'border border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-100'
-            }`}
-          >
-            新しい盤面
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={onNewGame}
+              className="min-h-[44px] touch-manipulation rounded-lg border border-slate-600 bg-slate-800 hover:bg-slate-700 px-3 text-xs font-bold text-slate-100 active:scale-95 transition-all cursor-pointer"
+            >
+              新しい盤面
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -209,6 +267,14 @@ export function App() {
   const [hintsUsedThisGame, setHintsUsedThisGame] = useState<number>(
     () => initialData.game.hintsUsedThisGame,
   );
+  const [usedUndoThisGame, setUsedUndoThisGame] = useState<boolean>(
+    () => initialData.game.usedUndoThisGame,
+  );
+
+  // メモリ上のみで保持する一手戻し用スナップショットと敗北時ネタバレ防止フラグ
+  const [undoSnapshot, setUndoSnapshot] = useState<CellState[][] | null>(null);
+  const [revealAllMinesOnLoss, setRevealAllMinesOnLoss] =
+    useState<boolean>(false);
 
   const [inputMode, setInputMode] = useState<InputMode>('dig');
   const [activeHint, setActiveHint] = useState<HintResult | null>(null);
@@ -239,6 +305,7 @@ export function App() {
     minesPlaced,
     elapsedSec,
     hintsUsedThisGame,
+    usedUndoThisGame,
   });
 
   useEffect(() => {
@@ -249,8 +316,17 @@ export function App() {
       minesPlaced,
       elapsedSec,
       hintsUsedThisGame,
+      usedUndoThisGame,
     };
-  }, [difficulty, board, status, minesPlaced, elapsedSec, hintsUsedThisGame]);
+  }, [
+    difficulty,
+    board,
+    status,
+    minesPlaced,
+    elapsedSec,
+    hintsUsedThisGame,
+    usedUndoThisGame,
+  ]);
 
   // プレイ中かつモーダル・確認ダイアログ非表示の間のみ 1 秒ごとにタイマーを進める
   useEffect(() => {
@@ -281,6 +357,7 @@ export function App() {
         minesPlaced: current.minesPlaced,
         elapsedSec: current.elapsedSec,
         hintsUsedThisGame: current.hintsUsedThisGame,
+        usedUndoThisGame: current.usedUndoThisGame,
         updatedAt: Date.now(),
       });
     };
@@ -322,6 +399,7 @@ export function App() {
       nextMinesPlaced: boolean,
       nextElapsedSec: number,
       nextHintsUsed: number,
+      nextUsedUndo: boolean,
     ) => {
       saveSession({
         difficulty: nextDifficulty,
@@ -330,6 +408,7 @@ export function App() {
         minesPlaced: nextMinesPlaced,
         elapsedSec: nextElapsedSec,
         hintsUsedThisGame: nextHintsUsed,
+        usedUndoThisGame: nextUsedUndo,
         updatedAt: Date.now(),
       });
     },
@@ -346,6 +425,9 @@ export function App() {
     setMinesPlaced(false);
     setElapsedSec(0);
     setHintsUsedThisGame(0);
+    setUsedUndoThisGame(false);
+    setUndoSnapshot(null);
+    setRevealAllMinesOnLoss(false);
     setActiveHint(null);
     setRecentlyRevealedKeys(new Set());
     setWinBadges({ isNewBest: false, isNewPureBest: false });
@@ -362,6 +444,9 @@ export function App() {
     setMinesPlaced(true);
     setElapsedSec(0);
     setHintsUsedThisGame(0);
+    setUsedUndoThisGame(false);
+    setUndoSnapshot(null);
+    setRevealAllMinesOnLoss(false);
     setActiveHint(null);
     setRecentlyRevealedKeys(new Set());
     setWinBadges({ isNewBest: false, isNewPureBest: false });
@@ -369,10 +454,69 @@ export function App() {
   }, []);
 
   /**
+   * 敗北後、地雷位置と誤旗の答えをすべて表示する（同時に Undo 不可にする）
+   */
+  const handleRevealAnswer = useCallback(() => {
+    setBoard((prevBoard) => revealAllMinesOnBoard(prevBoard));
+    setRevealAllMinesOnLoss(true);
+    setUndoSnapshot(null);
+  }, []);
+
+  /**
+   * 爆発直後のみ直前 1 手前のスナップショットへ戻る
+   */
+  const handleUndoAfterExplosion = useCallback(() => {
+    if (status !== 'lost' || undoSnapshot === null) {
+      return;
+    }
+
+    const restoredBoard = cloneBoardSnapshot(undoSnapshot);
+    setBoard(restoredBoard);
+    setUndoSnapshot(null);
+    setStatus('playing');
+    setRevealAllMinesOnLoss(false);
+    setUsedUndoThisGame(true);
+    setActiveHint(null);
+    setRecentlyRevealedKeys(new Set());
+
+    // 爆発時に加算したプレイ回数・ヒント使用数を戻し、同一ゲームの二重カウントを防ぐ
+    const currentDiffStats = stats[difficulty];
+    const revertedStats: Record<DifficultyKey, DifficultyStats> = {
+      ...stats,
+      [difficulty]: {
+        ...currentDiffStats,
+        played: Math.max(0, currentDiffStats.played - 1),
+        hintsUsed: Math.max(0, currentDiffStats.hintsUsed - hintsUsedThisGame),
+      },
+    };
+    setStats(revertedStats);
+    saveStats(revertedStats);
+
+    persistPlayingSession(
+      difficulty,
+      restoredBoard,
+      minesPlaced,
+      elapsedSec,
+      hintsUsedThisGame,
+      true,
+    );
+  }, [
+    difficulty,
+    elapsedSec,
+    hintsUsedThisGame,
+    minesPlaced,
+    persistPlayingSession,
+    stats,
+    status,
+    undoSnapshot,
+  ]);
+
+  /**
    * セル開封（通常オープンまたはコード開け）の結果を反映し、効果音・アニメ・勝敗確定・オートセーブを行う
    */
   const applyRevealOutcome = useCallback(
     (
+      previousBoardSnapshot: CellState[][],
       nextBoard: CellState[][],
       hitMine: boolean,
       revealedCoords: Coord[],
@@ -385,8 +529,10 @@ export function App() {
 
       if (hitMine) {
         playLose(settings.soundEnabled);
-        const revealedLossBoard = revealAllMinesOnLoss(nextBoard);
-        setBoard(revealedLossBoard);
+        // 爆発直後は他地雷や誤旗を開示せず、Undo スナップショットを保持したまま敗北状態にする
+        setUndoSnapshot(previousBoardSnapshot);
+        setRevealAllMinesOnLoss(false);
+        setBoard(nextBoard);
         setStatus('lost');
         setMinesPlaced(nextMinesPlaced);
         setWinBadges({ isNewBest: false, isNewPureBest: false });
@@ -409,16 +555,19 @@ export function App() {
       if (checkWin(nextBoard)) {
         playWin(settings.soundEnabled);
         const wonBoard = flagRemainingMines(nextBoard);
+        setUndoSnapshot(null);
+        setRevealAllMinesOnLoss(false);
         setBoard(wonBoard);
         setStatus('won');
         setMinesPlaced(nextMinesPlaced);
 
         const currentDiffStats = stats[difficulty];
+        const isPureRun = hintsUsedThisGame === 0 && !usedUndoThisGame;
         const isNewBest =
           currentDiffStats.bestTimeSec === null ||
           elapsedSec < currentDiffStats.bestTimeSec;
         const isNewPureBest =
-          hintsUsedThisGame === 0 &&
+          isPureRun &&
           (currentDiffStats.pureBestTimeSec === null ||
             elapsedSec < currentDiffStats.pureBestTimeSec);
 
@@ -428,12 +577,11 @@ export function App() {
           currentDiffStats.bestTimeSec === null
             ? elapsedSec
             : Math.min(currentDiffStats.bestTimeSec, elapsedSec);
-        const nextPureBest =
-          hintsUsedThisGame === 0
-            ? currentDiffStats.pureBestTimeSec === null
-              ? elapsedSec
-              : Math.min(currentDiffStats.pureBestTimeSec, elapsedSec)
-            : currentDiffStats.pureBestTimeSec;
+        const nextPureBest = isPureRun
+          ? currentDiffStats.pureBestTimeSec === null
+            ? elapsedSec
+            : Math.min(currentDiffStats.pureBestTimeSec, elapsedSec)
+          : currentDiffStats.pureBestTimeSec;
 
         const updatedStats: Record<DifficultyKey, DifficultyStats> = {
           ...stats,
@@ -458,6 +606,7 @@ export function App() {
         playDig(settings.soundEnabled);
       }
 
+      setUndoSnapshot(previousBoardSnapshot);
       setBoard(nextBoard);
       setStatus('playing');
       setMinesPlaced(nextMinesPlaced);
@@ -467,6 +616,7 @@ export function App() {
         nextMinesPlaced,
         elapsedSec,
         hintsUsedThisGame,
+        usedUndoThisGame,
       );
     },
     [
@@ -476,11 +626,13 @@ export function App() {
       persistPlayingSession,
       settings.soundEnabled,
       stats,
+      usedUndoThisGame,
     ],
   );
 
   /**
    * 指定座標の未開封セルに対して旗を切り替える共通処理（旗モードタップ・長押し・右クリック共用）
+   * ※ 旗操作では undoSnapshot を上書きしない。
    */
   const toggleFlagAt = useCallback(
     (row: number, col: number) => {
@@ -509,6 +661,7 @@ export function App() {
           minesPlaced,
           elapsedSec,
           hintsUsedThisGame,
+          usedUndoThisGame,
         );
       }
     },
@@ -521,6 +674,7 @@ export function App() {
       persistPlayingSession,
       settings.soundEnabled,
       status,
+      usedUndoThisGame,
     ],
   );
 
@@ -549,7 +703,9 @@ export function App() {
         if (!chordResult.hitMine && chordResult.revealedCoords.length === 0) {
           return;
         }
+        const snapshotBeforeChord = cloneBoardSnapshot(board);
         applyRevealOutcome(
+          snapshotBeforeChord,
           chordResult.board,
           chordResult.hitMine,
           chordResult.revealedCoords,
@@ -592,7 +748,9 @@ export function App() {
         return;
       }
 
+      const snapshotBeforeReveal = cloneBoardSnapshot(workingBoard);
       applyRevealOutcome(
+        snapshotBeforeReveal,
         revealResult.board,
         revealResult.hitMine,
         revealResult.revealedCoords,
@@ -685,6 +843,7 @@ export function App() {
       minesPlaced,
       elapsedSec,
       nextHintsUsed,
+      usedUndoThisGame,
     );
   };
 
@@ -718,6 +877,7 @@ export function App() {
           zoomMode={settings.zoomMode}
           activeHint={activeHint}
           gameStatus={status}
+          revealAllMinesOnLoss={revealAllMinesOnLoss}
           longPressFlag={settings.longPressFlag}
           recentlyRevealedKeys={recentlyRevealedKeys}
           onCellClick={handleCellClick}
@@ -730,6 +890,10 @@ export function App() {
             status={status}
             elapsedSec={elapsedSec}
             winBadges={winBadges}
+            canUndo={undoSnapshot !== null}
+            revealAllMinesOnLoss={revealAllMinesOnLoss}
+            onUndoAfterExplosion={handleUndoAfterExplosion}
+            onRevealAnswer={handleRevealAnswer}
             onRetrySameBoard={handleRetrySameBoard}
             onNewGame={handleReset}
           />

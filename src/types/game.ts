@@ -153,6 +153,8 @@ export type SavedSession = {
   elapsedSec: number;
   /** 今回のゲームでのヒント使用回数 */
   hintsUsedThisGame: number;
+  /** このゲームで「一手戻る（Undo）」を使用したか（旧データ互換のためオプショナル） */
+  usedUndoThisGame?: boolean;
   /** 最終更新タイムスタンプ（ミリ秒） */
   updatedAt: number;
 };

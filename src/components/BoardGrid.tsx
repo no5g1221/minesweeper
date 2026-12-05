@@ -19,6 +19,8 @@ export type BoardGridProps = {
   activeHint: HintResult | null;
   /** 現在のゲーム進行状態（敗北時の誤旗判別表示や終了判定に使用） */
   gameStatus?: GameStatus;
+  /** 敗北時にすべての地雷と誤旗を表示するかどうか（未指定時は true） */
+  revealAllMinesOnLoss?: boolean;
   /** 長押しで旗を切り替える機能が有効かどうか */
   longPressFlag?: boolean;
   /** 直近の操作で新たに開封されたセルキー集合（"row-col"） */
@@ -156,11 +158,18 @@ function WrongFlagOverlayIcon({ className }: { className?: string }) {
 /**
  * セルのスクリーンリーダー用ラベルを生成する
  */
-function buildCellAriaLabel(cell: CellState, isLost: boolean): string {
+function buildCellAriaLabel(
+  cell: CellState,
+  showAllMines: boolean,
+): string {
   const pos = `${cell.row + 1}行${cell.col + 1}列`;
-  if (!cell.isRevealed) {
+  const isRevealedForDisplay =
+    cell.isRevealed &&
+    (!cell.isMine || Boolean(cell.isExploded) || showAllMines);
+
+  if (!isRevealedForDisplay) {
     if (cell.isFlagged) {
-      return isLost && !cell.isMine ? `${pos} 誤った旗` : `${pos} 旗付き`;
+      return showAllMines && !cell.isMine ? `${pos} 誤った旗` : `${pos} 旗付き`;
     }
     return `${pos} 未開封`;
   }
@@ -185,6 +194,7 @@ export function BoardGrid({
   zoomMode,
   activeHint,
   gameStatus,
+  revealAllMinesOnLoss = true,
   longPressFlag = true,
   recentlyRevealedKeys,
   onCellClick,
@@ -255,6 +265,7 @@ export function BoardGrid({
 
   const isLarge = zoomMode === 'large';
   const isLost = gameStatus === 'lost';
+  const showAllMines = isLost && revealAllMinesOnLoss;
   const isEnded = gameStatus === 'won' || gameStatus === 'lost';
 
   // fit モード時は画面幅と縦横比の両方から 1 画面に収まる最大幅を算出、large 時は 48px（最小44px保証）
@@ -282,7 +293,12 @@ export function BoardGrid({
             const key = `${cell.row}-${cell.col}`;
             const isTarget = targetSet.has(key);
             const isEvidence = evidenceSet.has(key);
-            const isWrongFlag = isLost && !cell.isRevealed && cell.isFlagged && !cell.isMine;
+            // 敗北時かつネタバレ防止中（revealAllMinesOnLoss === false）は、爆発セル以外の地雷・誤旗×を隠す
+            const isRevealedForDisplay =
+              cell.isRevealed &&
+              (!isLost || revealAllMinesOnLoss || !cell.isMine || Boolean(cell.isExploded));
+            const isWrongFlag =
+              showAllMines && !isRevealedForDisplay && cell.isFlagged && !cell.isMine;
             const isRecentlyRevealed = Boolean(recentlyRevealedKeys?.has(key));
 
             // マス状態およびヒント種別に応じた背景・枠線・強調クラスを排他的に決定
@@ -311,7 +327,7 @@ export function BoardGrid({
                 hintRingClass =
                   'ring-2 ring-sky-400 ring-inset shadow-[0_0_12px_rgba(56,189,248,0.55)]';
               }
-            } else if (cell.isRevealed) {
+            } else if (isRevealedForDisplay) {
               if (cell.isMine && cell.isExploded) {
                 stateClass =
                   'bg-rose-600/85 border border-rose-400 rounded-md shadow-inner shadow-rose-950/60';
@@ -332,7 +348,7 @@ export function BoardGrid({
               <button
                 key={key}
                 type="button"
-                aria-label={buildCellAriaLabel(cell, isLost)}
+                aria-label={buildCellAriaLabel(cell, showAllMines)}
                 onPointerDown={(e) => {
                   longPressRef.current.lastPointerType = e.pointerType;
                   if (
@@ -405,8 +421,8 @@ export function BoardGrid({
                   isLarge ? 'min-w-[44px] min-h-[44px]' : ''
                 } ${isRecentlyRevealed ? 'animate-cell-reveal' : ''} ${stateClass} ${hintRingClass}`}
               >
-                {/* 未開封かつ旗が立っている場合（敗北時の誤旗は赤×を重ねて判別） */}
-                {!cell.isRevealed && cell.isFlagged && (
+                {/* 未開封かつ旗が立っている場合（敗北時の答え表示中のみ誤旗へ赤×を重ねて判別） */}
+                {!isRevealedForDisplay && cell.isFlagged && (
                   <>
                     <FlagIcon
                       className={isLarge ? 'w-7 h-7' : 'w-3/5 h-3/5 max-w-7 max-h-7'}
@@ -421,8 +437,8 @@ export function BoardGrid({
                   </>
                 )}
 
-                {/* 開封済みかつ地雷の場合（爆発セルは強調、他の未発見地雷は控えめに表示） */}
-                {cell.isRevealed && cell.isMine && (
+                {/* 開封済みかつ地雷の場合（爆発セルは強調、他の未発見地雷は答え表示時のみ控えめに表示） */}
+                {isRevealedForDisplay && cell.isMine && (
                   <MineIcon
                     exploded={cell.isExploded}
                     className={`${isLarge ? 'w-7 h-7' : 'w-3/5 h-3/5 max-w-7 max-h-7'} ${
@@ -432,7 +448,7 @@ export function BoardGrid({
                 )}
 
                 {/* 開封済みかつ周囲地雷数が 1 以上の場合 */}
-                {cell.isRevealed && !cell.isMine && cell.adjacentMines > 0 && (
+                {isRevealedForDisplay && !cell.isMine && cell.adjacentMines > 0 && (
                   <span
                     className={`font-bold leading-none ${numberColor} ${
                       isLarge
